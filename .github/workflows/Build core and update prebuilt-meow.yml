@@ -249,3 +249,13 @@ jobs:
             -m "chore(build): update prebuilt-meow [skip ci]"
 
           git push origin HEAD:main
+
+      - name: Delete workflow runs
+        if: always()
+        uses: Mattraks/delete-workflow-runs@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          retain_days: 0
+          keep_minimum_runs: 5
+        continue-on-error: true     
