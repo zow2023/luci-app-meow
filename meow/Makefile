@@ -12,7 +12,7 @@ PKG_BASE_VERSION?=0.30.0
 # managers:  apk -> meow-0.21.2.202610010430-r1.apk
 #            ipk -> meow_0.21.2.202610010430-1_<arch>.ipk
 PKG_VERSION?=$(PKG_BASE_VERSION).202612051121
-PKG_RELEASE?=1
+PKG_RELEASE?=2
 
 include $(INCLUDE_DIR)/package.mk
 

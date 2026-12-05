@@ -4,11 +4,11 @@
   "branch": "main",
   "commit": "bd7989ec5baa721bd5a5d0ed52a70629b4facd6e",
   "commit_short": "bd7989e",
-  "synced_at_utc": "2026-12-05T14:14:57Z",
+  "synced_at_utc": "2026-12-05T14:20:22Z",
   "source_commit_time": "2026-12-05T11:21:30Z",
   "subject": "fix(tun): capture UDP flush watch at flow admission (#1063)",
   "pkg_version": "0.30.0.202612051121",
   "pkg_version_stamp": "202612051121",
-  "pkg_release": 1,
+  "pkg_release": 2,
   "upstream_version": "0.30.0"
 }
