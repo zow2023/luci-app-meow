@@ -7,8 +7,8 @@ PKG_BASE_VERSION?=0.30.0
 
 # Rewritten automatically by .github/workflows/sync-upstream.yml; the LuCI
 # package always carries the same version as the core it drives.
-PKG_VERSION?=$(PKG_BASE_VERSION).202612051121
-PKG_RELEASE?=2
+PKG_VERSION?=$(PKG_BASE_VERSION).202612090951
+PKG_RELEASE?=1
 
 include $(INCLUDE_DIR)/package.mk
 
