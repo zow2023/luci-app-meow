@@ -2,13 +2,13 @@
   "repository": "https://github.com/meow-rs/meow-rs.git",
   "path": "openwrt/",
   "branch": "main",
-  "commit": "93bcc96c81505ed865caa43445d919b3283d976d",
-  "commit_short": "93bcc96",
-  "synced_at_utc": "2026-12-09T10:03:05Z",
-  "source_commit_time": "2026-12-09T09:51:59Z",
-  "subject": "ci: pin ssserver cache to ubuntu-24.04, check macos tests, and sync docs (#1124)",
-  "pkg_version": "0.30.0.202612090951",
-  "pkg_version_stamp": "202612090951",
+  "commit": "138f378247d03de950b658116ed35011e7a4f424",
+  "commit_short": "138f378",
+  "synced_at_utc": "2026-12-10T09:30:59Z",
+  "source_commit_time": "2026-12-10T06:02:54Z",
+  "subject": "fix(anytls): log peer disconnects at debug instead of error (#1134)",
+  "pkg_version": "0.31.0.202612100602",
+  "pkg_version_stamp": "202612100602",
   "pkg_release": 1,
-  "upstream_version": "0.30.0"
+  "upstream_version": "0.31.0"
 }
