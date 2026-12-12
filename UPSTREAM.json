@@ -2,13 +2,13 @@
   "repository": "https://github.com/meow-rs/meow-rs.git",
   "path": "openwrt/",
   "branch": "main",
-  "commit": "138f378247d03de950b658116ed35011e7a4f424",
-  "commit_short": "138f378",
-  "synced_at_utc": "2026-12-10T09:30:59Z",
-  "source_commit_time": "2026-12-10T06:02:54Z",
-  "subject": "fix(anytls): log peer disconnects at debug instead of error (#1134)",
-  "pkg_version": "0.31.0.202612100602",
-  "pkg_version_stamp": "202612100602",
+  "commit": "73a9eb6925f06ac5212dad997024036410fb813f",
+  "commit_short": "73a9eb6",
+  "synced_at_utc": "2026-12-12T14:18:43Z",
+  "source_commit_time": "2026-12-12T13:48:32Z",
+  "subject": "fix(dns): preserve the local address of UDP replies on Linux (#1158)",
+  "pkg_version": "0.31.1.202612121348",
+  "pkg_version_stamp": "202612121348",
   "pkg_release": 1,
-  "upstream_version": "0.31.0"
+  "upstream_version": "0.31.1"
 }
