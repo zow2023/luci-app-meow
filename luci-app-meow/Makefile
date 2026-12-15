@@ -3,11 +3,11 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-meow
 
 # Keep in sync with meow/Makefile.
-PKG_BASE_VERSION?=0.31.2
+PKG_BASE_VERSION?=0.31.3
 
 # Rewritten automatically by .github/workflows/sync-upstream.yml; the LuCI
 # package always carries the same version as the core it drives.
-PKG_VERSION?=$(PKG_BASE_VERSION).202612131325
+PKG_VERSION?=$(PKG_BASE_VERSION).202612150310
 PKG_RELEASE?=1
 
 include $(INCLUDE_DIR)/package.mk
