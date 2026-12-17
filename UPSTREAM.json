@@ -2,13 +2,13 @@
   "repository": "https://github.com/meow-rs/meow-rs.git",
   "path": "openwrt/",
   "branch": "main",
-  "commit": "dfc021b3678d1c042c78fc3f88493f56b6efa769",
-  "commit_short": "dfc021b",
-  "synced_at_utc": "2026-12-15T06:46:21Z",
-  "source_commit_time": "2026-12-15T03:10:24Z",
-  "subject": "chore(release): 0.31.3 (#1169)",
-  "pkg_version": "0.31.3.202612150310",
-  "pkg_version_stamp": "202612150310",
+  "commit": "de38fb3ebbc89fb78135765c07dd313ee6c5879c",
+  "commit_short": "de38fb3",
+  "synced_at_utc": "2026-12-17T14:01:58Z",
+  "source_commit_time": "2026-12-17T13:44:32Z",
+  "subject": "docs: refresh macOS benchmarks for v0.32.0 (#1191)",
+  "pkg_version": "0.32.0.202612171344",
+  "pkg_version_stamp": "202612171344",
   "pkg_release": 1,
-  "upstream_version": "0.31.3"
+  "upstream_version": "0.32.0"
 }
