@@ -7,6 +7,7 @@ on:
         description: "Upstream branch, tag, or commit to sync"
         required: false
         default: "main"
+        type: string
   # Optional: keep tracking upstream without a manual click.
   # schedule:
   #   - cron: '17 3 * * *'
@@ -17,10 +18,11 @@ permissions:
 
 concurrency:
   group: sync-upstream
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
-  UPSTREAM_REPOSITORY: https://github.com/meow-rs/meow-rs
+  # Use owner/repository here; API and codeload URLs are derived from it.
+  UPSTREAM_REPOSITORY: meow-rs/meow-rs
 
 jobs:
   sync:
@@ -30,18 +32,40 @@ jobs:
       - name: Checkout packaging repository
         uses: actions/checkout@v5
         with:
-          fetch-depth: 2
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
 
       - name: Resolve upstream commit
         id: upstream
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
 
-          ref="${{ inputs.ref }}"
-          api="https://api.github.com/repos/meow-rs/meow-rs/commits/$ref"
+          ref="${UPSTREAM_REF:-main}"
 
-          curl -fL --retry 5 --retry-delay 2 \
+          # Reject malformed refs before placing them in a URL.
+          if [[ -z "$ref" || "$ref" == -* || "$ref" == */ || "$ref" == *..* ||
+                "$ref" == *//* || "$ref" == *'@{'* ||
+                ! "$ref" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid upstream ref: $ref"
+            exit 1
+          fi
+
+          # Encode the ref as one URL path component (important for branch names
+          # containing slashes).
+          encoded_ref="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$ref")"
+          api="https://api.github.com/repos/${UPSTREAM_REPOSITORY}/commits/${encoded_ref}"
+
+          curl --fail-with-body --location --silent --show-error \
+            --retry 5 \
+            --retry-connrefused \
+            --retry-delay 3 \
+            --retry-max-time 60 \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "$api" \
@@ -49,22 +73,31 @@ jobs:
 
           python3 - <<'PY'
           import json
+          import re
 
           with open("upstream-commit.json", "r", encoding="utf-8") as f:
-              d = json.load(f)
+              data = json.load(f)
 
-          sha = d["sha"]
-          commit = d["commit"]
+          sha = data.get("sha", "")
+          commit = data.get("commit") or {}
+          committer = commit.get("committer") or {}
+          message = commit.get("message") or ""
 
-          print(f"sha={sha}")
-          print(f"message={commit['message'].splitlines()[0]}")
-          print(f"author_date={commit['author']['date']}")
-          print(f"commit_date={commit['committer']['date']}")
+          if not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+              raise SystemExit(f"Unexpected upstream commit SHA: {sha!r}")
+
+          commit_time = committer.get("date")
+          if not commit_time:
+              raise SystemExit("GitHub API response has no committer date")
+
+          subject = message.splitlines()[0] if message else "(no commit message)"
+          print(f"Resolved upstream commit: {sha}")
+          print(f"Upstream commit subject: {subject}")
+          print(f"Upstream commit time: {commit_time}")
 
           with open("upstream.env", "w", encoding="utf-8") as f:
               f.write(f"sha={sha}\n")
-              f.write(f"subject={commit['message'].splitlines()[0]}\n")
-              f.write(f"source_commit_time={commit['committer']['date']}\n")
+              f.write(f"source_commit_time={commit_time}\n")
           PY
 
           cat upstream.env >> "$GITHUB_OUTPUT"
@@ -72,17 +105,29 @@ jobs:
       - name: Download exact upstream source
         working-directory: ${{ runner.temp }}
         shell: bash
+        env:
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
         run: |
           set -euo pipefail
 
-          sha="${{ steps.upstream.outputs.sha }}"
+          if [[ ! "$UPSTREAM_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Invalid upstream commit SHA"
+            exit 1
+          fi
 
           rm -rf upstream upstream.tar.gz
 
-          curl -fL --retry 5 --retry-delay 2 \
-            "https://codeload.github.com/meow-rs/meow-rs/tar.gz/$sha" \
+          archive_url="https://codeload.github.com/${UPSTREAM_REPOSITORY}/tar.gz/${UPSTREAM_SHA}"
+
+          curl --fail-with-body --location --silent --show-error \
+            --retry 5 \
+            --retry-connrefused \
+            --retry-delay 3 \
+            --retry-max-time 120 \
+            "$archive_url" \
             -o upstream.tar.gz
 
+          test -s upstream.tar.gz
           mkdir -p upstream
 
           tar -xzf upstream.tar.gz \
@@ -95,16 +140,23 @@ jobs:
           test -d upstream/openwrt/luci-app-meow/htdocs
           test -d upstream/openwrt/luci-app-meow/root
 
-      - name: Read upstream package version
-        id: version
+      - name: Read upstream package version and calculate package release
+        id: pkgver
         working-directory: ${{ runner.temp }}/upstream
         shell: bash
+        env:
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          SOURCE_COMMIT_TIME: ${{ steps.upstream.outputs.source_commit_time }}
+          PACKAGING_WORKSPACE: ${{ github.workspace }}
         run: |
           set -euo pipefail
 
           python3 - <<'PY'
+          import json
           import re
           import tomllib
+          from datetime import datetime, timezone
+          from pathlib import Path
 
           with open("Cargo.toml", "rb") as f:
               cargo = tomllib.load(f)
@@ -119,190 +171,208 @@ jobs:
           if not isinstance(version, str):
               raise SystemExit("workspace.package.version is not a string")
 
-          # The OpenWrt package version scheme is:
-          #   <upstream-version>.<UTC commit timestamp>
-          #
-          # Require a normal numeric X.Y.Z base version so that versions stay
-          # compatible with both apk and ipk/opkg ordering.
+          # Keep the existing OpenWrt version scheme: X.Y.Z.YYYYMMDDHHMM.
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
               raise SystemExit(
-                  f"unsupported upstream version '{version}'; "
-                  "expected stable X.Y.Z"
+                  f"Unsupported upstream version {version!r}; expected stable X.Y.Z"
               )
 
-          print(f"upstream version: {version}")
-          print(f"version={version}")
+          raw_commit_time = __import__("os").environ["SOURCE_COMMIT_TIME"]
+          try:
+              parsed_time = datetime.fromisoformat(
+                  raw_commit_time.replace("Z", "+00:00")
+              )
+          except ValueError as exc:
+              raise SystemExit(
+                  f"Invalid upstream commit timestamp: {raw_commit_time!r}"
+              ) from exc
 
-          with open("upstream-version.env", "w", encoding="utf-8") as f:
-              f.write(f"version={version}\n")
+          if parsed_time.tzinfo is None:
+              raise SystemExit("Upstream commit timestamp has no timezone")
+
+          stamp = parsed_time.astimezone(timezone.utc).strftime("%Y%m%d%H%M")
+          workspace = Path(__import__("os").environ["PACKAGING_WORKSPACE"])
+          upstream_sha = __import__("os").environ["UPSTREAM_SHA"]
+
+          metadata_path = workspace / "UPSTREAM.json"
+          with metadata_path.open("r", encoding="utf-8") as f:
+              old_metadata = json.load(f)
+
+          old_sha = old_metadata.get("commit", "")
+          makefile_path = workspace / "meow" / "Makefile"
+          makefile_text = makefile_path.read_text(encoding="utf-8")
+
+          release_match = re.search(
+              r"^PKG_RELEASE(?:\?|:)?=([0-9]+)\s*$",
+              makefile_text,
+              flags=re.MULTILINE,
+          )
+          old_release = int(release_match.group(1)) if release_match else 1
+
+          # Only reruns of the exact same upstream commit increment the release.
+          # A different commit resets it to 1, even if both commits share a minute.
+          release = old_release + 1 if old_sha == upstream_sha else 1
+          package_version = f"{version}.{stamp}"
+
+          for relative_path in ("meow/Makefile", "luci-app-meow/Makefile"):
+              path = workspace / relative_path
+              text = path.read_text(encoding="utf-8")
+
+              base_line = f"PKG_BASE_VERSION?={version}"
+              if re.search(r"^PKG_BASE_VERSION(?:\?|:)?=.*$", text, re.MULTILINE):
+                  text = re.sub(
+                      r"^PKG_BASE_VERSION(?:\?|:)?=.*$",
+                      base_line,
+                      text,
+                      count=1,
+                      flags=re.MULTILINE,
+                  )
+              else:
+                  name_match = re.search(r"^PKG_NAME:=.*$", text, re.MULTILINE)
+                  if not name_match:
+                      raise SystemExit(f"{relative_path}: PKG_NAME:= not found")
+                  insert_at = name_match.end()
+                  text = text[:insert_at] + "\n" + base_line + text[insert_at:]
+
+              version_line = f"PKG_VERSION?=$(PKG_BASE_VERSION).{stamp}"
+              if re.search(r"^PKG_VERSION(?:\?|:)?=.*$", text, re.MULTILINE):
+                  text = re.sub(
+                      r"^PKG_VERSION(?:\?|:)?=.*$",
+                      version_line,
+                      text,
+                      count=1,
+                      flags=re.MULTILINE,
+                  )
+              else:
+                  raise SystemExit(f"{relative_path}: PKG_VERSION assignment not found")
+
+              release_line = f"PKG_RELEASE?={release}"
+              if re.search(r"^PKG_RELEASE(?:\?|:)?=.*$", text, re.MULTILINE):
+                  text = re.sub(
+                      r"^PKG_RELEASE(?:\?|:)?=.*$",
+                      release_line,
+                      text,
+                      count=1,
+                      flags=re.MULTILINE,
+                  )
+              else:
+                  text += "\n" + release_line + "\n"
+
+              path.write_text(text, encoding="utf-8")
+
+              check = path.read_text(encoding="utf-8")
+              for expected in (base_line, version_line, release_line):
+                  if expected not in check:
+                      raise SystemExit(
+                          f"{relative_path}: failed to write expected setting {expected!r}"
+                      )
+
+          print(f"Upstream base version: {version}")
+          print(f"Package version: {package_version}")
+          print(f"Package release: {release}")
+
+          with open(__import__("os").environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"upstream_version={version}\n")
+              f.write(f"stamp={stamp}\n")
+              f.write(f"release={release}\n")
+              f.write(f"pkg_version={package_version}\n")
           PY
-
-          cat upstream-version.env >> "$GITHUB_OUTPUT"
-
-      - name: Stamp package version
-        id: pkgver
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          upstream_version="${{ steps.version.outputs.version }}"
-          source_commit_time="${{ steps.upstream.outputs.source_commit_time }}"
-
-          # 2026-10-03T01:04:28Z -> 202610030104
-          # UTC, minute resolution.
-          stamp="$(
-            printf '%s' "$source_commit_time" \
-              | tr -cd '0-9' \
-              | cut -c1-12
-          )"
-
-          test -n "$stamp"
-
-          # Read the currently recorded release number.
-          old_stamp="$(
-            sed -nE \
-              's|^PKG_VERSION[?]=.*\.([0-9]{6,})$|\1|p' \
-              meow/Makefile \
-              | head -n1
-          )"
-
-          old_release="$(
-            sed -nE \
-              's|^PKG_RELEASE[?]=([0-9]+).*|\1|p' \
-              meow/Makefile \
-              | head -n1
-          )"
-
-          # Re-running the same upstream commit should bump PKG_RELEASE.
-          # A new upstream commit resets it to 1.
-          if [ "${old_stamp:-}" = "$stamp" ]; then
-            release=$(( ${old_release:-1} + 1 ))
-          else
-            release=1
-          fi
-
-          # Examples:
-          #   upstream 0.22.0 + stamp 202610030104
-          #   => 0.22.0.202610030104
-          new_version="${upstream_version}.${stamp}"
-
-          for f in meow/Makefile luci-app-meow/Makefile; do
-            # Update the upstream base version automatically.
-            if grep -qE '^PKG_BASE_VERSION[?]=' "$f"; then
-              sed -i -E \
-                "s|^PKG_BASE_VERSION[?]=.*|PKG_BASE_VERSION?=${upstream_version}|" \
-                "$f"
-            else
-              # Bootstrap repositories that still use a literal PKG_VERSION.
-              sed -i \
-                "/^PKG_NAME:=/a PKG_BASE_VERSION?=${upstream_version}" \
-                "$f"
-            fi
-
-            # Rewrite the generated package version and release.
-            sed -i -E \
-              "s|^PKG_VERSION[?]=.*|PKG_VERSION?=\$(PKG_BASE_VERSION).${stamp}|" \
-              "$f"
-
-            sed -i -E \
-              "s|^PKG_RELEASE[?]=.*|PKG_RELEASE?=${release}|" \
-              "$f"
-
-            grep -qF \
-              "PKG_BASE_VERSION?=${upstream_version}" \
-              "$f"
-
-            grep -qF \
-              "PKG_VERSION?=\$(PKG_BASE_VERSION).${stamp}" \
-              "$f"
-
-            grep -qF \
-              "PKG_RELEASE?=${release}" \
-              "$f"
-          done
-
-          echo "upstream_version=${upstream_version}" >> "$GITHUB_OUTPUT"
-          echo "stamp=${stamp}" >> "$GITHUB_OUTPUT"
-          echo "release=${release}" >> "$GITHUB_OUTPUT"
-          echo "pkg_version=${new_version}" >> "$GITHUB_OUTPUT"
 
           echo
           echo "Package version:"
           grep -H -E '^PKG_(BASE_VERSION|VERSION|RELEASE)' \
-            meow/Makefile \
-            luci-app-meow/Makefile
+            "$GITHUB_WORKSPACE/meow/Makefile" \
+            "$GITHUB_WORKSPACE/luci-app-meow/Makefile"
 
       - name: Sync bundled OpenWrt and LuCI files
-        working-directory: ${{ runner.temp }}/upstream
         shell: bash
+        env:
+          UPSTREAM_DIR: ${{ runner.temp }}/upstream
         run: |
           set -euo pipefail
 
-          rm -rf "$GITHUB_WORKSPACE/meow/files"
-          rm -rf "$GITHUB_WORKSPACE/luci-app-meow/htdocs"
-          rm -rf "$GITHUB_WORKSPACE/luci-app-meow/root"
+          # Prepare and validate all replacement directories before touching
+          # the currently synchronized files.
+          stage="$(mktemp -d "$GITHUB_WORKSPACE/.upstream-sync.XXXXXX")"
+          trap 'rm -rf "$stage"' EXIT
+
+          cp -a "$UPSTREAM_DIR/openwrt/meow/files" "$stage/meow-files"
+          cp -a "$UPSTREAM_DIR/openwrt/luci-app-meow/htdocs" "$stage/htdocs"
+          cp -a "$UPSTREAM_DIR/openwrt/luci-app-meow/root" "$stage/root"
+
+          test -d "$stage/meow-files"
+          test -d "$stage/htdocs"
+          test -d "$stage/root"
 
           mkdir -p "$GITHUB_WORKSPACE/meow"
           mkdir -p "$GITHUB_WORKSPACE/luci-app-meow"
 
-          cp -a \
-            openwrt/meow/files \
-            "$GITHUB_WORKSPACE/meow/files"
+          rm -rf "$GITHUB_WORKSPACE/meow/files"
+          mv "$stage/meow-files" "$GITHUB_WORKSPACE/meow/files"
 
-          cp -a \
-            openwrt/luci-app-meow/htdocs \
-            "$GITHUB_WORKSPACE/luci-app-meow/htdocs"
+          rm -rf "$GITHUB_WORKSPACE/luci-app-meow/htdocs"
+          mv "$stage/htdocs" "$GITHUB_WORKSPACE/luci-app-meow/htdocs"
 
-          cp -a \
-            openwrt/luci-app-meow/root \
-            "$GITHUB_WORKSPACE/luci-app-meow/root"
+          rm -rf "$GITHUB_WORKSPACE/luci-app-meow/root"
+          mv "$stage/root" "$GITHUB_WORKSPACE/luci-app-meow/root"
 
       - name: Update UPSTREAM.json
         shell: bash
+        env:
+          UPSTREAM_REF: ${{ inputs.ref }}
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          UPSTREAM_COMMIT_TIME: ${{ steps.upstream.outputs.source_commit_time }}
+          UPSTREAM_VERSION: ${{ steps.pkgver.outputs.upstream_version }}
+          PACKAGE_STAMP: ${{ steps.pkgver.outputs.stamp }}
+          PACKAGE_RELEASE: ${{ steps.pkgver.outputs.release }}
+          PACKAGE_VERSION: ${{ steps.pkgver.outputs.pkg_version }}
         run: |
           set -euo pipefail
 
           python3 - <<'PY'
           import json
+          import os
           from datetime import datetime, timezone
 
           with open("UPSTREAM.json", "r", encoding="utf-8") as f:
-              d = json.load(f)
+              data = json.load(f)
 
-          sha = "${{ steps.upstream.outputs.sha }}"
-          subject = "${{ steps.upstream.outputs.subject }}"
-          source_commit_time = "${{ steps.upstream.outputs.source_commit_time }}"
-          upstream_version = "${{ steps.version.outputs.version }}"
-          stamp = "${{ steps.pkgver.outputs.stamp }}"
-          release = int("${{ steps.pkgver.outputs.release }}")
+          with open("upstream-commit.json", "r", encoding="utf-8") as f:
+              commit_data = json.load(f)
 
-          d["repository"] = "https://github.com/meow-rs/meow-rs.git"
-          d["path"] = "openwrt/"
-          d["branch"] = "${{ inputs.ref }}"
-          d["commit"] = sha
-          d["commit_short"] = sha[:7]
-          d["synced_at_utc"] = (
+          sha = os.environ["UPSTREAM_SHA"]
+          subject = (commit_data.get("commit", {}).get("message") or "").splitlines()
+          subject = subject[0] if subject else "(no commit message)"
+
+          data["repository"] = f"https://github.com/{os.environ['UPSTREAM_REPOSITORY']}.git"
+          data["path"] = "openwrt/"
+          data["branch"] = os.environ.get("UPSTREAM_REF") or "main"
+          data["commit"] = sha
+          data["commit_short"] = sha[:7]
+          data["synced_at_utc"] = (
               datetime.now(timezone.utc)
               .replace(microsecond=0)
               .isoformat()
               .replace("+00:00", "Z")
           )
-          d["source_commit_time"] = source_commit_time
-          d["subject"] = subject
-
-          # Keep the package-version information explicit in UPSTREAM.json.
-          d["upstream_version"] = upstream_version
-          d["pkg_version"] = "${{ steps.pkgver.outputs.pkg_version }}"
-          d["pkg_version_stamp"] = stamp
-          d["pkg_release"] = release
+          data["source_commit_time"] = os.environ["UPSTREAM_COMMIT_TIME"]
+          data["subject"] = subject
+          data["upstream_version"] = os.environ["UPSTREAM_VERSION"]
+          data["pkg_version"] = os.environ["PACKAGE_VERSION"]
+          data["pkg_version_stamp"] = os.environ["PACKAGE_STAMP"]
+          data["pkg_release"] = int(os.environ["PACKAGE_RELEASE"])
 
           with open("UPSTREAM.json", "w", encoding="utf-8") as f:
-              json.dump(d, f, ensure_ascii=False, indent=2)
+              json.dump(data, f, ensure_ascii=False, indent=2)
               f.write("\n")
           PY
 
       - name: Commit synchronized upstream tree
         shell: bash
+        env:
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          PACKAGE_VERSION: ${{ steps.pkgver.outputs.pkg_version }}
+          PACKAGE_RELEASE: ${{ steps.pkgver.outputs.release }}
         run: |
           set -euo pipefail
 
@@ -324,8 +394,9 @@ jobs:
           fi
 
           git commit \
-            -m "chore(sync): upstream openwrt tree -> ${{ steps.upstream.outputs.sha }} (pkg ${{ steps.pkgver.outputs.pkg_version }}-${{ steps.pkgver.outputs.release }})"
+            -m "chore(sync): upstream openwrt tree -> ${UPSTREAM_SHA} (pkg ${PACKAGE_VERSION}-${PACKAGE_RELEASE})"
 
+          # Push only to the packaging repository's main branch.
           git push origin HEAD:main
 
       - name: Delete workflow runs
@@ -336,4 +407,4 @@ jobs:
           repository: ${{ github.repository }}
           retain_days: 0
           keep_minimum_runs: 2
-        continue-on-error: true 
+        continue-on-error: true
