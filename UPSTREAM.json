@@ -2,13 +2,13 @@
   "repository": "https://github.com/meow-rs/meow-rs.git",
   "path": "openwrt/",
   "branch": "main",
-  "commit": "34c1b8371b84b481a502b65dc47b008e9dd9c484",
-  "commit_short": "34c1b83",
-  "synced_at_utc": "2026-12-21T10:25:37Z",
-  "source_commit_time": "2026-12-21T09:01:09Z",
-  "subject": "fix(wireguard): downgrade session-expiry log levels (#1222)",
-  "pkg_version": "0.33.0.202612210901",
-  "pkg_version_stamp": "202612210901",
+  "commit": "317d75c67f622219a14f154833ec63ece14a02b6",
+  "commit_short": "317d75c",
+  "synced_at_utc": "2026-12-22T01:39:44Z",
+  "source_commit_time": "2026-12-22T01:21:20Z",
+  "subject": "fix(health): deduplicate and downgrade repeated WARN logs for dead members (#1228)",
+  "pkg_version": "0.33.1.202612220121",
+  "pkg_version_stamp": "202612220121",
   "pkg_release": 1,
-  "upstream_version": "0.33.0"
+  "upstream_version": "0.33.1"
 }
