@@ -2,13 +2,13 @@
   "repository": "https://github.com/meow-rs/meow-rs.git",
   "path": "openwrt/",
   "branch": "main",
-  "commit": "317d75c67f622219a14f154833ec63ece14a02b6",
-  "commit_short": "317d75c",
-  "synced_at_utc": "2026-12-22T01:39:44Z",
-  "source_commit_time": "2026-12-22T01:21:20Z",
-  "subject": "fix(health): deduplicate and downgrade repeated WARN logs for dead members (#1228)",
-  "pkg_version": "0.33.1.202612220121",
-  "pkg_version_stamp": "202612220121",
+  "commit": "431797e00eb5118e5f69f3d3726cc41217fbaba5",
+  "commit_short": "431797e",
+  "synced_at_utc": "2026-12-24T02:25:52Z",
+  "source_commit_time": "2026-12-23T12:05:36Z",
+  "subject": "chore(release): 0.33.3 (#1235)",
+  "pkg_version": "0.33.3.202612231205",
+  "pkg_version_stamp": "202612231205",
   "pkg_release": 1,
-  "upstream_version": "0.33.1"
+  "upstream_version": "0.33.3"
 }
