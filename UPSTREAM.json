@@ -2,13 +2,13 @@
   "repository": "https://github.com/meow-rs/meow-rs.git",
   "path": "openwrt/",
   "branch": "main",
-  "commit": "431797e00eb5118e5f69f3d3726cc41217fbaba5",
-  "commit_short": "431797e",
-  "synced_at_utc": "2026-12-24T02:25:52Z",
-  "source_commit_time": "2026-12-23T12:05:36Z",
-  "subject": "chore(release): 0.33.3 (#1235)",
-  "pkg_version": "0.33.3.202612231205",
-  "pkg_version_stamp": "202612231205",
+  "commit": "25e2750a97ce9789e166c081dc78344647113dca",
+  "commit_short": "25e2750",
+  "synced_at_utc": "2026-12-29T06:31:47Z",
+  "source_commit_time": "2026-12-29T05:48:33Z",
+  "subject": "docs: refresh v0.34.0 benchmarks, architecture, and feature tables (#1301)",
+  "pkg_version": "0.34.1.202612290548",
+  "pkg_version_stamp": "202612290548",
   "pkg_release": 1,
-  "upstream_version": "0.33.3"
+  "upstream_version": "0.34.1"
 }
